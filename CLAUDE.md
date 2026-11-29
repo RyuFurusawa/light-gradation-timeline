@@ -27,6 +27,7 @@ README.md           公開向け説明（日本語）
 LICENSE             MIT
 docs/lesson-plan.md 授業課題（WorkFlowy互換：全行リスト、2スペースインデント、#見出しなし、裸URL）
 CLAUDE.md           このファイル
+SPEC.md             仕様書（何をするか。実装の細部と経緯はこのファイル）
 ```
 
 チャット時代は SDR版（`light-gradation-timeline.html`）と HDR版（`light-gradation-timeline-hdr.html`）を並行保守していたが、**今後は `index.html`（HDR版）一本に統一する**。HDR版は HDR → Display P3 → sRGB の三段フォールバックを持つので、SDR版は不要。

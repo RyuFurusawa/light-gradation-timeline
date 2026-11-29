@@ -662,7 +662,11 @@ function setup() {
     requestAnimationFrame(tick);
     if (ts === undefined) { return; }
     let k = Math.floor((CLOCK_BASE + ts) / TICK_MS);
-    if (k === lastTick) { return; }
+    if (k === lastTick) {
+      // 色は30コマ/秒で決めるが、時間ディザは画面更新ごとに進める
+      if (renderer && renderer.redither) { renderer.redither(); }
+      return;
+    }
     lastTick = k;
     frameClock = k * TICK_MS;
     try { draw(); } catch (err) { showErr(err); }
@@ -1277,6 +1281,21 @@ async function detectAndInitRenderer() {
   return makeCssRenderer(p3);
 }
 
+/* 時間ディザ（シグマデルタ）：符号値 v（0〜255 の小数）を、floor(v) と floor(v)+1 のどちらかで出す。
+   残りの誤差を次のコマへ持ち越すので、数コマの平均の光の量（線形）が v の光の量に一致する。
+   切り替えは画面更新ごと（60〜120Hz）。暗い色ほど1段の差が大きいので、30コマ/秒の刻みで切り替えるとちらつきが見えやすい */
+const NO_DITHER = /[?&]nodither\b/.test(location.search);
+const ditherErr = [0, 0, 0];
+function ditherCode(v, ch) {
+  let lo = Math.floor(v);
+  if (lo >= 255) { ditherErr[ch] = 0; return 255; }
+  let Llo = s2l(lo / 255), Lhi = s2l((lo + 1) / 255), step = Lhi - Llo;
+  let acc = s2l(v / 255) + constrain(ditherErr[ch], -step, step);
+  let q = acc >= (Llo + Lhi) / 2 ? lo + 1 : lo;
+  ditherErr[ch] = acc - (q === lo ? Llo : Lhi);
+  return q;
+}
+
 function makeCssRenderer(wide) {
   document.getElementById('gpu').style.display = 'none';
   // 境界グラデーション用の小さなキャンバス（全面に引き伸ばして表示）。P3時は従来どおり符号値をP3座標として扱う
@@ -1286,15 +1305,24 @@ function makeCssRenderer(wide) {
   try { bctx = bc.getContext('2d', wide ? { colorSpace: 'display-p3' } : undefined); } catch (e) { bctx = bc.getContext('2d'); }
   try { img = wide ? bctx.createImageData(BW, BH, { colorSpace: 'display-p3' }) : bctx.createImageData(BW, BH); }
   catch (e) { img = bctx.createImageData(BW, BH); }
+  // 時間ディザ：8bit の段の間の色を、隣り合う2つの符号値を画面更新ごとに切り替えて出す（光の量の平均が目標に合うように）
+  let last = null;
+  function paintBg() {
+    if (!last) { return; }
+    let q = NO_DITHER ? last.map(Math.round) : last.map(function (v, i) { return ditherCode(v, i); });
+    if (wide) {
+      document.body.style.backgroundColor = 'color(display-p3 ' + (q[0]/255).toFixed(4) + ' ' + (q[1]/255).toFixed(4) + ' ' + (q[2]/255).toFixed(4) + ')';
+    } else {
+      document.body.style.backgroundColor = 'rgb(' + q[0] + ',' + q[1] + ',' + q[2] + ')';
+    }
+  }
   return {
     kind: wide ? 'P3広色域' : 'sRGB',
+    redither: paintBg,
     draw: function (rgb) {
       let r = constrain(rgb[0], 0, 255), g = constrain(rgb[1], 0, 255), b = constrain(rgb[2], 0, 255);
-      if (wide) {
-        document.body.style.backgroundColor = 'color(display-p3 ' + (r/255).toFixed(4) + ' ' + (g/255).toFixed(4) + ' ' + (b/255).toFixed(4) + ')';
-      } else {
-        document.body.style.backgroundColor = 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
-      }
+      last = [r, g, b];
+      paintBg();
       let luts = edgeLuts(rgb);
       if (!luts) {
         if (bc.style.display !== 'none') { bc.style.display = 'none'; }
@@ -2418,7 +2446,7 @@ function makePane(state) {
   let f = document.createElement('iframe');
   f.setAttribute('allow', 'fullscreen');
   f.title = 'タイムライン';
-  f.src = location.pathname.split('/').pop() + '?pane=1' + (NO_HDR ? '&nohdr=1' : '') + (NO_HALO ? '' : '&halo=1') + (DIAG ? '&diag=1' : '') +
+  f.src = location.pathname.split('/').pop() + '?pane=1' + (NO_HDR ? '&nohdr=1' : '') + (NO_DITHER ? '&nodither=1' : '') + (NO_HALO ? '' : '&halo=1') + (DIAG ? '&diag=1' : '') +
     (state ? '#s=' + encodeURIComponent(JSON.stringify(state)) : '');
   let pane = { div: div, frame: f, node: null, rect: { x: 0, y: 0, w: 0, h: 0 }, nb: {}, top: 0 };
   div.appendChild(f);

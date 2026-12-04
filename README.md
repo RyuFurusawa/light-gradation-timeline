@@ -72,7 +72,7 @@
 - 無彩色に色相はないこと（powerless hue）
 - Helmholtz–Kohlrausch効果と色知覚の個人差
 
-lesspn-plan.mdにてワークショッププランを参考。
+[lesson-plan.md](lesson-plan.md) にてワークショッププランを参考。
 
 
 ## 技術メモ

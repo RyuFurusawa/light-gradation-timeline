@@ -19,7 +19,7 @@
   /* HDRレンダラ用キャンバス（背景を塗る）。CSSレンダラ時は透明のまま */
   #gpu { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
   /* 非HDR表示のときの境界グラデーション（小さな画像を全面に引き伸ばす） */
-  #blend2d, #blendGL { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
+  #blend2d, #blend2dP3, #blendGL { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
   /* UI・リングを描くキャンバスは透明で、全画面の色の手前に重ねる */
   .bar {
     position: absolute; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -400,6 +400,7 @@
 <body>
 <canvas id="gpu"></canvas>
 <canvas id="blend2d" width="96" height="96"></canvas>
+<canvas id="blend2dP3" width="96" height="96"></canvas>
 <canvas id="blendGL"></canvas>
 <div id="errbox"></div>
 <script>
@@ -865,7 +866,7 @@ function interp(pa, pb, f) {
   if (mode === 'oklabLin') {
     // OKLab空間上の直線補間（中間混色的：補色間は無彩軸近くを通る）
     let A = rgb2oklab(pa.r, pa.g, pa.b), B = rgb2oklab(pb.r, pb.g, pb.b);
-    return oklab2rgb(lerp(A[0], B[0], f), lerp(A[1], B[1], f), lerp(A[2], B[2], f));
+    return oklabFit(lerp(A[0], B[0], f), lerp(A[1], B[1], f), lerp(A[2], B[2], f));
   }
   if (mode === 'cielabLin') {
     // CIELab空間上の直線補間
@@ -885,7 +886,8 @@ function interp(pa, pb, f) {
   if (A[1] < 0.002) { A[2] = B[2]; }   // 無力色相の修正
   if (B[1] < 0.002) { B[2] = A[2]; }
   let dh = ((B[2] - A[2] + 540) % 360) - 180;
-  return oklch2rgb(lerp(A[0], B[0], f), lerp(A[1], B[1], f), A[2] + dh * f);
+  let C = lerp(A[1], B[1], f), h = (A[2] + dh * f) * PI / 180;
+  return oklabFit(lerp(A[0], B[0], f), C * cos(h), C * sin(h));
 }
 
 function s2l(c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
@@ -944,8 +946,8 @@ function lch2rgb(L, C, h) {
   return lab2rgb(L, C * cos(h * PI / 180), C * sin(h * PI / 180));
 }
 
-function rgb2oklab(r, g, b) {
-  let R = s2l(r/255), G = s2l(g/255), B = s2l(b/255);
+function rgb2oklab(r, g, b) { return lin2oklab(s2l(r/255), s2l(g/255), s2l(b/255)); }
+function lin2oklab(R, G, B) {
   let l = 0.4122214708*R + 0.5363325363*G + 0.0514459929*B;
   let m = 0.2119034982*R + 0.6806995451*G + 0.1073969566*B;
   let s = 0.0883024619*R + 0.2817188376*G + 0.6299787005*B;
@@ -956,7 +958,8 @@ function rgb2oklab(r, g, b) {
     0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
   ];
 }
-function oklab2rgb(L, a, b) {
+// OKLab → 線形 RGB（切り詰めなし。0〜1 の外は色域の外）
+function oklab2lin(L, a, b) {
   let l_ = L + 0.3963377774*a + 0.2158037573*b;
   let m_ = L - 0.1055613458*a - 0.0638541728*b;
   let s_ = L - 0.0894841775*a - 1.2914855480*b;
@@ -964,7 +967,64 @@ function oklab2rgb(L, a, b) {
   let R = 4.0767416621*l - 3.3077115913*m + 0.2309699292*s;
   let G = -1.2684380046*l + 2.6097574011*m - 0.3413193965*s;
   let B = -0.0041960863*l - 0.7034186147*m + 1.7076147010*s;
-  return [l2s(R) * 255, l2s(G) * 255, l2s(B) * 255];
+  return [R, G, B];
+}
+function oklab2rgb(L, a, b) {
+  let c = oklab2lin(L, a, b);
+  return [l2s(c[0]) * 255, l2s(c[1]) * 255, l2s(c[2]) * 255];
+}
+// 余裕 GAMUT_EPS は、色域の表面にある色（原色など）が計算の丸めで外と判定されないためだけのもの
+const GAMUT_EPS = 1e-6;
+function inGamut(L, a, b) {
+  let c = oklab2lin(L, a, b), lo = -GAMUT_EPS, hi = 1 + GAMUT_EPS;
+  return c[0] >= lo && c[0] <= hi && c[1] >= lo && c[1] <= hi && c[2] >= lo && c[2] <= hi;
+}
+// 明度 L と色相を保ったまま (a, b) を縮めて色域に収めるときの、縮める割合（0〜1）
+function chromaScale(L, a, b) {
+  if (inGamut(L, a, b)) { return 1; }
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 24; k++) {
+    let mid = (lo + hi) / 2;
+    if (inGamut(L, a * mid, b * mid)) { lo = mid; } else { hi = mid; }
+  }
+  return lo;
+}
+// 色点をそろえるとき用：L と色相をそのまま保ち、彩度だけを下げる
+function fitToGamut(L, C, H) {
+  let a = C * cos(H * PI / 180), b = C * sin(H * PI / 180), s = chromaScale(L, a, b);
+  return oklab2rgb(L, a * s, b * s);
+}
+// 成分ごとに 0〜1 へ切り詰めたあとの明度がちょうど L になるように、入れる明度をずらして切り詰める。線形 RGB を返す
+function clipKeepL(L, a, b) {
+  let c;
+  function err(x) {
+    c = oklab2lin(x, a, b);
+    for (let i = 0; i < 3; i++) { c[i] = constrain(c[i], 0, 1); }
+    return lin2oklab(c[0], c[1], c[2])[0] - L;
+  }
+  let x0 = L - 0.5, x1 = L + 0.5, e0 = err(x0), e1 = err(x1), x = L, side = 0;
+  for (let k = 0; k < 40; k++) {   // はさみうち（Illinois 法）。ふつう数回で終わる
+    let e = err(x);
+    if (Math.abs(e) < 1e-7) { break; }
+    if (e < 0) { x0 = x; e0 = e; if (side === -1) { e1 /= 2; } side = -1; }
+    else { x1 = x; e1 = e; if (side === 1) { e0 /= 2; } side = 1; }
+    x = e1 > e0 ? x0 - e0 * (x1 - x0) / (e1 - e0) : (x0 + x1) / 2;
+  }
+  return c;
+}
+// 補間の途中で色域の外に出た色を収める。明度 L は必ず保ち、色相もできるだけ保って、彩度を下げる。
+// 彩度だけで収めると、青の原色のまわり（OKLab で色域がへこんでいる所）で色が急に飛ぶ。
+// そこで、下げる量を「はみ出した距離の FIT_K 倍」までにし、残りは L を保った切り詰めで収める（その分だけ色相が少し動く）
+const FIT_K = 2;
+function oklabFit(L, a, b) {
+  if (inGamut(L, a, b)) { return oklab2rgb(L, a, b); }
+  let c = clipKeepL(L, a, b), o = lin2oklab(c[0], c[1], c[2]);
+  let C = sqrt(a * a + b * b), d = sqrt((o[1] - a) * (o[1] - a) + (o[2] - b) * (o[2] - b));
+  if (C > 1e-6) {
+    let s = max(chromaScale(L, a, b), 1 - FIT_K * d / C);
+    c = clipKeepL(L, a * s, b * s);
+  }
+  return [l2s(c[0]) * 255, l2s(c[1]) * 255, l2s(c[2]) * 255];
 }
 function rgb2oklch(r, g, b) {
   let o = rgb2oklab(r, g, b);
@@ -1039,7 +1099,7 @@ const LIN_SPACES = {
   rgbValue:  [function (c) { return [c.r, c.g, c.b]; }, function (v) { return v; }],
   rgbLight:  [function (c) { return [s2l(c.r / 255), s2l(c.g / 255), s2l(c.b / 255)]; },
               function (v) { return [l2s(v[0]) * 255, l2s(v[1]) * 255, l2s(v[2]) * 255]; }],
-  oklabLin:  [function (c) { return rgb2oklab(c.r, c.g, c.b); }, function (v) { return oklab2rgb(v[0], v[1], v[2]); }],
+  oklabLin:  [function (c) { return rgb2oklab(c.r, c.g, c.b); }, function (v) { return oklabFit(v[0], v[1], v[2]); }],
   cielabLin: [function (c) { return rgb2lab(c.r, c.g, c.b); }, function (v) { return lab2rgb(v[0], v[1], v[2]); }]
 };
 // 角の面の表（線形×ゲイン）。並びは [ky の段][kx の列]
@@ -1231,7 +1291,7 @@ function useRenderer(r) {
   if (IS_PANE && KIND_RANK[r.kind] > KIND_RANK[allowedKind]) { r = makeCssRenderer(allowedKind === 'P3広色域'); }
   renderer = r;
   // 前の方式で出していた境界グラデーションを残さない（必要なら次のコマで draw が出し直す）
-  ['blend2d', 'blendGL'].forEach(function (id) { document.getElementById(id).style.display = 'none'; });
+  ['blend2d', 'blend2dP3', 'blendGL'].forEach(function (id) { document.getElementById(id).style.display = 'none'; });
   if (gainWrap) { gainWrap.style.display = r.kind === 'HDR' ? 'flex' : 'none'; }
   setDispKind(r.kind);
   resizeGpu();
@@ -1369,8 +1429,9 @@ function getBlendGL() {
 
 function makeCssRenderer(wide) {
   document.getElementById('gpu').style.display = 'none';
-  // 境界グラデーション用の小さなキャンバス（全面に引き伸ばして表示）。P3時は従来どおり符号値をP3座標として扱う
-  const bc = document.getElementById('blend2d');
+  // 境界グラデーション用の小さなキャンバス（全面に引き伸ばして表示）。P3時は従来どおり符号値をP3座標として扱う。
+  // 2D コンテキストの色空間は最初に取ったときに決まり、あとから変えられないので、P3 用と sRGB 用でキャンバスを分ける
+  const bc = document.getElementById(wide ? 'blend2dP3' : 'blend2d');
   const BW = bc.width, BH = bc.height;
   let bctx = null, img = null;
   try { bctx = bc.getContext('2d', wide ? { colorSpace: 'display-p3' } : undefined); } catch (e) { bctx = bc.getContext('2d'); }
@@ -3070,7 +3131,7 @@ function equalizeLuma(kind, target) {
     for (let i = 0; i < points.length; i++) {
       let o = rgb2oklch(points[i].r, points[i].g, points[i].b);
       if (o[1] < 0.004) { continue; }   // 無彩色はスキップ
-      let maxC = maxChromaAt(o[0], o[2]);
+      let maxC = maxChromaAt(o[0], o[2], o[1]);
       let rgb = oklch2rgb(o[0], maxC, o[2]);
       points[i].r = rgb[0]; points[i].g = rgb[1]; points[i].b = rgb[2];
     }
@@ -3094,39 +3155,18 @@ function equalizeLuma(kind, target) {
   updateLumaButtons();
 }
 
-function fitToGamut(L, C, H) {
-  if (inGamut(L, C, H)) { return oklch2rgb(L, C, H); }
-  let lo = 0, hi = C;
-  for (let k = 0; k < 24; k++) {
-    let mid = (lo + hi) / 2;
-    if (inGamut(L, mid, H)) { lo = mid; } else { hi = mid; }
-  }
-  return oklch2rgb(L, lo, H);
-}
 // L・Hを保ったまま、その色相で色域内に収まる最大のCを探す（彩度最大化）
-function maxChromaAt(L, H) {
-  let lo = 0, hi = 0.5;
+// C0（今の彩度）からは下げない（青の原色のように、途中に色域の外をはさむ色のため）
+function maxChromaAt(L, H, C0) {
+  let lo = C0 || 0, hi = 0.5, ca = cos(H * PI / 180), sa = sin(H * PI / 180);
   // まず域外に出る上限hiを見つける（既にCmaxが小さい色相にも対応）
-  while (inGamut(L, hi, H) && hi < 2.0) { hi *= 1.5; }
+  while (inGamut(L, hi * ca, hi * sa) && hi < 2.0) { hi *= 1.5; }
   for (let k = 0; k < 28; k++) {
     let mid = (lo + hi) / 2;
-    if (inGamut(L, mid, H)) { lo = mid; } else { hi = mid; }
+    if (inGamut(L, mid * ca, mid * sa)) { lo = mid; } else { hi = mid; }
   }
   return lo;
 }
-function inGamut(L, C, H) {
-  let a = C * cos(H * PI / 180), b = C * sin(H * PI / 180);
-  let l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-  let m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-  let s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-  let l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  let R = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-  let G = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-  let B = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
-  let eps = 0.0005;
-  return R >= -eps && R <= 1 + eps && G >= -eps && G <= 1 + eps && B >= -eps && B <= 1 + eps;
-}
-
 // 明度統一の結果を、そのまま色点の色として確定する（元の色を上書き）。以後のボタンはこの色から計算する
 function commitLuma() {
   lumaSnapshot = null; lumaMode = 'none';
@@ -3640,6 +3680,7 @@ function buildInfoUI(parentEl) {
     '<li>白・黒・グレーに<b>色相はありません</b>。無彩色を経由する補間では、相手側の色相を引き継ぎます</li>' +
     '<li><b>CIELab</b>は青の領域で色相が曲がる既知の癖があります。<b>OKLab</b>（2020）はその修正版です</li>' +
     '<li>「知覚明度(OKLab)で統一」はOKLabの物差しで揃えます。基準グレーは方式ごとの物差しなので、方式によっては一致しません——<b>「明度」の定義が違えば「揃った」の意味も違う</b>ということです</li>' +
+    '<li>補間の途中で<b>画面に出せない鮮やかな色</b>になったとき、OKLabの2方式は、明度を保ったまま彩度を下げて収めます。ほかの方式は、R・G・Bそれぞれを出せる範囲に切り詰めます（明度や色相がずれることがあります）</li>' +
     '<li>xy色度図は<b>明るさを捨てた座標</b>です。黒は色度が定義できないため、便宜上D65白色点の位置に表示しています</li>' +
     '</ul>' +
     '<h3>参考</h3>' +

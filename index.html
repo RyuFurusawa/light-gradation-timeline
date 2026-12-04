@@ -19,7 +19,7 @@
   /* HDRレンダラ用キャンバス（背景を塗る）。CSSレンダラ時は透明のまま */
   #gpu { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
   /* 非HDR表示のときの境界グラデーション（小さな画像を全面に引き伸ばす） */
-  #blend2d { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
+  #blend2d, #blendGL { position: fixed; inset: 0; width: 100%; height: 100%; display: none; z-index: 0; }
   /* UI・リングを描くキャンバスは透明で、全画面の色の手前に重ねる */
   .bar {
     position: absolute; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -400,6 +400,7 @@
 <body>
 <canvas id="gpu"></canvas>
 <canvas id="blend2d" width="96" height="96"></canvas>
+<canvas id="blendGL"></canvas>
 <div id="errbox"></div>
 <script>
 /* =========================================================
@@ -1229,6 +1230,8 @@ function useRenderer(r) {
   // 親が許す方式より上なら、許す方式の CSS 表示にそろえる
   if (IS_PANE && KIND_RANK[r.kind] > KIND_RANK[allowedKind]) { r = makeCssRenderer(allowedKind === 'P3広色域'); }
   renderer = r;
+  // 前の方式で出していた境界グラデーションを残さない（必要なら次のコマで draw が出し直す）
+  ['blend2d', 'blendGL'].forEach(function (id) { document.getElementById(id).style.display = 'none'; });
   if (gainWrap) { gainWrap.style.display = r.kind === 'HDR' ? 'flex' : 'none'; }
   setDispKind(r.kind);
   resizeGpu();
@@ -1296,6 +1299,74 @@ function ditherCode(v, ch) {
   return q;
 }
 
+/* 境界グラデーションの空間＋時間ディザ（P3／sRGB 用、WebGL2）
+   96×96 の表（符号値 0〜255 の小数）を画面の画素ごとになめらかに引き、隣り合う2つの符号値のどちらかで出す。
+   どちらにするかは画素ごとの模様（interleaved gradient noise）で決め、画面更新ごとに模様をずらす。
+   割合は、光の量（線形）の平均が目標に合うように決める（ditherCode と同じ考え）。
+   WebGL2 が使えない・失われたときは null を返し、呼び出し側は blend2d（ディザなし）で描く */
+const BLEND_FS = '#version 300 es\n' +
+  'precision highp float; precision highp sampler2D;\n' +
+  'uniform sampler2D tab; uniform vec2 size; uniform float frame; out vec4 o;\n' +
+  'vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n' +
+  'float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n' +
+  'void main() {\n' +
+  '  vec2 px = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);\n' +      // 上端が 0
+  '  ivec2 n = textureSize(tab, 0);\n' +
+  '  vec2 q = clamp(px / size, 0.0, 1.0) * vec2(n - 1);\n' +            // 表の端の画素がちょうど境界（0 と 1）
+  '  ivec2 a = min(ivec2(q), n - 2); vec2 f = q - vec2(a);\n' +
+  '  vec3 v = mix(mix(texelFetch(tab, a, 0).rgb, texelFetch(tab, a + ivec2(1, 0), 0).rgb, f.x),\n' +
+  '               mix(texelFetch(tab, a + ivec2(0, 1), 0).rgb, texelFetch(tab, a + ivec2(1, 1), 0).rgb, f.x), f.y);\n' +
+  '  vec3 lo = min(floor(v), 254.0), A = s2l(lo / 255.0), B = s2l((lo + 1.0) / 255.0);\n' +
+  '  vec3 w = clamp((s2l(v / 255.0) - A) / (B - A), 0.0, 1.0);\n' +
+  '  vec3 t = fract(vec3(ign(px), ign(px + vec2(37.0, 17.0)), ign(px + vec2(11.0, 59.0))) + frame * 0.61803399);\n' +
+  '  o = vec4((lo + step(t, w) * step(vec3(1e-4), w)) / 255.0, 1.0);\n' +
+  '}\n';
+let blendGL;   // undefined＝未準備、null＝使えない
+function getBlendGL() {
+  if (blendGL !== undefined) { return blendGL; }
+  blendGL = null;
+  if (NO_DITHER) { return null; }
+  const cv = document.getElementById('blendGL');
+  try {
+    const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false });
+    if (!gl) { return null; }
+    const pr = gl.createProgram();
+    [[gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }'],
+     [gl.FRAGMENT_SHADER, BLEND_FS]].forEach(function (d) {
+      const sh = gl.createShader(d[0]);
+      gl.shaderSource(sh, d[1]); gl.compileShader(sh); gl.attachShader(pr, sh);
+    });
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn('境界のディザを使えません', gl.getProgramInfoLog(pr)); return null; }
+    gl.useProgram(pr);
+    gl.disable(gl.DITHER);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const uSize = gl.getUniformLocation(pr, 'size'), uFrame = gl.getUniformLocation(pr, 'frame');
+    let frame = 0;
+    // 枠が多いとブラウザが古いほうの WebGL を捨てることがある。以後は blend2d で描く
+    cv.addEventListener('webglcontextlost', function () { blendGL = null; cv.style.display = 'none'; });
+    blendGL = {
+      canvas: cv, gl: gl,
+      setTable: function (tab, w, h, wide) {
+        // P3 のときは、符号値を P3 の座標として出す（背景・blend2d と同じ）
+        if ('drawingBufferColorSpace' in gl) { gl.drawingBufferColorSpace = wide ? 'display-p3' : 'srgb'; }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, tab);
+      },
+      paint: function () {
+        const r = window.devicePixelRatio || 1, W = Math.max(1, Math.round(window.innerWidth * r)), H = Math.max(1, Math.round(window.innerHeight * r));
+        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+        gl.viewport(0, 0, W, H);
+        gl.uniform2f(uSize, W, H);
+        gl.uniform1f(uFrame, frame = (frame + 1) % 1024);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    };
+  } catch (e) { blendGL = null; }
+  return blendGL;
+}
+
 function makeCssRenderer(wide) {
   document.getElementById('gpu').style.display = 'none';
   // 境界グラデーション用の小さなキャンバス（全面に引き伸ばして表示）。P3時は従来どおり符号値をP3座標として扱う
@@ -1307,6 +1378,14 @@ function makeCssRenderer(wide) {
   catch (e) { img = bctx.createImageData(BW, BH); }
   // 時間ディザ：8bit の段の間の色を、隣り合う2つの符号値を画面更新ごとに切り替えて出す（光の量の平均が目標に合うように）
   let last = null;
+  const tab = new Float32Array(BW * BH * 4);
+  function show(el, on) { let v = on ? 'block' : 'none'; if (el.style.display !== v) { el.style.display = v; } }
+  const glCv = document.getElementById('blendGL');
+  // P3 で描くのに WebGL 側が P3 を出せないときは、色がずれるので使わない
+  function usableGL() {
+    let g = getBlendGL();
+    return g && !g.gl.isContextLost() && (!wide || 'drawingBufferColorSpace' in g.gl) ? g : null;
+  }
   function paintBg() {
     if (!last) { return; }
     let q = NO_DITHER ? last.map(Math.round) : last.map(function (v, i) { return ditherCode(v, i); });
@@ -1318,29 +1397,38 @@ function makeCssRenderer(wide) {
   }
   return {
     kind: wide ? 'P3広色域' : 'sRGB',
-    redither: paintBg,
+    redither: function () {
+      paintBg();
+      if (blendGL && glCv.style.display === 'block') { blendGL.paint(); }
+    },
     draw: function (rgb) {
       let r = constrain(rgb[0], 0, 255), g = constrain(rgb[1], 0, 255), b = constrain(rgb[2], 0, 255);
       last = [r, g, b];
       paintBg();
       let luts = edgeLuts(rgb);
       if (!luts) {
-        if (bc.style.display !== 'none') { bc.style.display = 'none'; }
+        show(bc, false); show(glCv, false);
         return;
       }
-      let self = [s2l(r / 255), s2l(g / 255), s2l(b / 255)], d = img.data, k = 0;
+      let self = [s2l(r / 255), s2l(g / 255), s2l(b / 255)], G = usableGL(), k = 0;
       for (let j = 0; j < BH; j++) {
         for (let i = 0; i < BW; i++) {
           // 端の画素がちょうど境界（0 と 1）になるように取る
           let c = edgeColorAt(i / (BW - 1), j / (BH - 1), self, luts, window.innerWidth, window.innerHeight);
-          d[k++] = Math.round(l2s(constrain(c[0], 0, 1)) * 255);
-          d[k++] = Math.round(l2s(constrain(c[1], 0, 1)) * 255);
-          d[k++] = Math.round(l2s(constrain(c[2], 0, 1)) * 255);
-          d[k++] = 255;
+          tab[k++] = l2s(constrain(c[0], 0, 1)) * 255;
+          tab[k++] = l2s(constrain(c[1], 0, 1)) * 255;
+          tab[k++] = l2s(constrain(c[2], 0, 1)) * 255;
+          tab[k++] = 255;
         }
       }
-      bctx.putImageData(img, 0, 0);
-      if (bc.style.display !== 'block') { bc.style.display = 'block'; }
+      if (G) {
+        G.setTable(tab, BW, BH, wide);
+        G.paint();
+      } else {
+        img.data.set(tab);   // Uint8ClampedArray なので、近い整数に丸まる
+        bctx.putImageData(img, 0, 0);
+      }
+      show(glCv, !!G); show(bc, !G);
     }
   };
 }

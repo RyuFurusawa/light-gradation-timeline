@@ -1,6 +1,6 @@
 """docs/hdr-brightness.svg を作る（README 用の静止画）。python3 docs/make_hdr_svg.py"""
 import math, os
-W, H = 800, 1730
+W, H = 800, 2400
 FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif'
 INK, SUB, MUTED, LINE = '#1f1f1f', '#555', '#888', '#e3e3e3'
 PUR, PUR_BG, TEAL, TEAL2, TEAL_BG, CORAL = '#534AB7', '#EEEDFE', '#0F6E56', '#5DCAA5', '#E1F5EE', '#D85A30'
@@ -138,12 +138,58 @@ for i, (a, b, soft) in enumerate(steps):
     t(sx + 14, y + 20, a, 13, PUR if soft else TEAL, weight=600); t(sx + 14, y + 37, b, 12, SUB)
     if i: l(sx + sw_ / 2, y - 13, sx + sw_ / 2, y - 3, MUTED, 1.2, 'marker-end="url(#ar)"')
 
+# 5. なぜ使わない領域を持つのか
+Y5 = 1780
+t(24, Y5, '5. なぜ使わない領域を持つのか：作る形式と送る形式の役割分担', 16, weight=600)
+t(24, Y5 + 22, '16ビット浮動小数は「計算の途中の入れ物」。送るときは、無駄のない PQ に詰め直す', 12, SUB)
+# 5a. 1段の幅（値に対する割合）
+t(24, Y5 + 58, '1段の幅は、その値の何%か（小さいほど細かい）', 13, INK, weight=600)
+cx0, cx1, cy0, cy1 = 110, 560, Y5 + 320, Y5 + 80
+XL = lambda v: cx0 + (math.log10(v) + 3) / 5 * (cx1 - cx0)
+YP = lambda pct: cy0 - (math.log10(pct) + 3) / 5 * (cy0 - cy1)
+for pct, lab in [(0.001, '0.001%'), (0.01, '0.01%'), (0.1, '0.1%'), (1, '1%'), (10, '10%'), (100, '100%')]:
+    l(cx0, YP(pct), cx1, YP(pct), LINE); t(cx0 - 8, YP(pct) + 4, lab, 11, MUTED, 'end')
+for v, lab in [(0.001, '0.001'), (0.01, '0.01'), (0.1, '0.1'), (1, '1'), (10, '10'), (100, '100')]:
+    t(XL(v), cy0 + 18, lab, 11, MUTED, 'middle')
+t((cx0 + cx1) / 2, cy0 + 36, '値（線形の光、1.0 ＝ SDRの白）', 12, SUB, 'middle')
+r(XL(1), cy1, XL(16) - XL(1), cy0 - cy1, TEAL_BG, rx=0, extra='opacity="0.7"')
+t((XL(1) + XL(16)) / 2, cy1 + 14, '光る範囲（余力×16の例）', 11, TEAL, 'middle')
+l(cx0, YP(1), cx1, YP(1), CORAL, 1.5, 'stroke-dasharray="5 4"')
+pts = []
+for i in range(0, 1001):
+    v = 10 ** (-3 + 5 * i / 1000); e = math.floor(math.log2(v)); pts.append((v, 2 ** (e - 10) / v * 100))
+o.append('<path d="M' + ' L'.join(f'{XL(v):.1f} {YP(p):.1f}' for v, p in pts) + f'" fill="none" stroke="{PUR}" stroke-width="2"/>')
+step_i = 16 / 65535
+o.append('<path d="M' + ' L'.join(f'{XL(v):.1f} {YP(min(step_i / v * 100, 100)):.1f}' for v in [10 ** (-3 + 5 * i / 200) for i in range(201)] if v <= 16) + f'" fill="none" stroke="{MUTED}" stroke-width="2"/>')
+lx = 584
+for i, (c, a, b, dash) in enumerate([(PUR, '16ビット浮動小数', 'どの値でも約0.05〜0.1%', ''),
+                                     (MUTED, '16ビット整数（0〜16を均等）', '暗いところほど粗い', ''),
+                                     (CORAL, '目が気づく差の目安', '約1%', 'stroke-dasharray="5 4"')]):
+    y = Y5 + 100 + i * 50
+    l(lx, y, lx + 22, y, c, 2.5, dash); t(lx, y + 18, a, 12, INK, weight=600); t(lx, y + 34, b, 11, SUB)
+t(lx, Y5 + 270, '余った段を削っても、', 11, SUB); t(lx, Y5 + 286, '各区間は細かくならない', 11, SUB)
+t(lx, Y5 + 302, '（細かさは仮数部10ビット', 11, SUB); t(lx, Y5 + 318, '　で決まる）', 11, SUB)
+# 5b. 作る形式と送る形式
+by = Y5 + 380
+cols = [(24, PUR, PUR_BG, '作る段階：16ビット浮動小数', '余裕と汎用性',
+         ['GPU の共通規格（IEEE 754）', 'ディスプレイの上限を知らなくてよい', '計算の途中ではみ出しても壊れない', '負の値で広い色域も表せる', 'どの明るさでも精度が一定']),
+        (440, TEAL, TEAL_BG, '送る段階：PQ（HDR10）', '無駄のなさ',
+         ['0〜1万ニトにぴったり', '目が気づく差に合わせた曲線', '10〜12ビットで段が見えない', 'ケーブルの帯域を節約', ''])]
+for x, c, bg, title, sub, items in cols:
+    r(x, by, 336, 196, bg, c)
+    t(x + 16, by + 26, title, 14, c, weight=600); t(x + 16, by + 46, sub, 12, SUB)
+    for k, it in enumerate([i for i in items if i]):
+        t(x + 16, by + 76 + k * 24, '・' + it, 12, INK)
+l(364, by + 98, 436, by + 98, MUTED, 1.5, 'marker-end="url(#ar)"')
+t(400, by + 84, 'OS が', 11, SUB, 'middle'); t(400, by + 120, '詰め直す', 11, SUB, 'middle')
+t(24, by + 226, '本当のコストは段の数ではなくメモリ：1画素 8バイト（8ビットの2倍）。今の GPU には小さな負担', 12, SUB)
+
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" font-family=\'{FONT}\'>'
        '<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
        f'<path d="M2 1L8 5L2 9" fill="none" stroke="{MUTED}" stroke-width="1.5"/></marker></defs>' + ''.join(o) + '</svg>\n')
 open(os.path.join(os.path.dirname(__file__), 'hdr-brightness.svg'), 'w').write(svg)
 
 # 対話版ページ用に、3節と4節だけを切り出した図も作る
-for name, vy, vh in [('hdr-float16.svg', 800, 460), ('hdr-gain.svg', 1250, 470)]:
+for name, vy, vh in [('hdr-float16.svg', 800, 460), ('hdr-gain.svg', 1250, 470), ('hdr-design.svg', 1750, 650)]:
     part = svg.replace(f'viewBox="0 0 {W} {H}" width="{W}"', f'viewBox="0 {vy} {W} {vh}" width="{W}"', 1)
     open(os.path.join(os.path.dirname(__file__), name), 'w').write(part)

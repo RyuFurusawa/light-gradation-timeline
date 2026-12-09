@@ -1,0 +1,90 @@
+"""docs/hdr-brightness.svg を作る（README 用の静止画）。python3 docs/make_hdr_svg.py"""
+import math, os
+W, H = 800, 800
+FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif'
+INK, SUB, MUTED, LINE = '#1f1f1f', '#555', '#888', '#e3e3e3'
+PUR, PUR_BG, TEAL, TEAL2, TEAL_BG, CORAL = '#534AB7', '#EEEDFE', '#0F6E56', '#5DCAA5', '#E1F5EE', '#D85A30'
+o = []
+def t(x, y, s, size=13, fill=INK, anchor='start', weight=400):
+    o.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" font-weight="{weight}">{s}</text>')
+def r(x, y, w, h, fill, stroke='none', rx=8, extra=''):
+    o.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{rx}" fill="{fill}" stroke="{stroke}" stroke-width="1" {extra}/>')
+def l(x1, y1, x2, y2, stroke=MUTED, w=1, extra=''):
+    o.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{stroke}" stroke-width="{w}" {extra}/>')
+
+r(0, 0, W, H, '#ffffff', rx=12)
+# 1. 通り道
+t(24, 36, '1. このソフトの光がディスプレイに届くまで', 16, weight=600)
+stages = [('アプリ', '倍率 ×1〜100', 1), ('ブラウザ', 'WebGPU', 1), ('OS', 'SDRの白 × 倍率', 1),
+          ('OS', '余力で頭打ち', 1), ('信号', 'PQ・HLG', 0), ('ディスプレイ', 'パネルの上限', 0)]
+bw, gap, x = 112, 18, 19
+for i, (a, b, soft) in enumerate(stages):
+    bx = x + i * (bw + gap)
+    r(bx, 56, bw, 58, PUR_BG if soft else TEAL_BG, PUR if soft else TEAL)
+    t(bx + bw / 2, 80, a, 14, PUR if soft else TEAL, 'middle', 600)
+    t(bx + bw / 2, 100, b, 12, SUB, 'middle')
+    if i: l(bx - gap + 3, 85, bx - 3, 85, MUTED, 1.2, 'marker-end="url(#ar)"')
+r(24, 128, 12, 12, PUR_BG, PUR, 3); t(42, 139, 'ソフトウェア（設定で変わる）', 12, SUB)
+r(230, 128, 12, 12, TEAL_BG, TEAL, 3); t(248, 139, '物理（機器と環境）', 12, SUB)
+t(24, 176, '出る明るさ ＝ 小さいほう（ 倍率 × OSのSDRの白 、 ディスプレイの上限 ）', 15, INK, weight=600)
+t(24, 198, '色のついた光は、そのぶん暗くなる（同じ倍率で、青の輝度は白の約7%）', 12, SUB)
+
+# 例：物差し
+L0, L1 = 1, 4
+X = lambda n: 150 + (math.log10(n) - L0) / (L1 - L0) * 620
+t(24, 232, '例：倍率 4 × SDRの白 200ニト ＝ 800ニトを求めたとき', 13, INK, weight=600)
+for k, (peak, lab) in enumerate([(1000, '上限 1000ニト'), (600, '上限 600ニト')]):
+    y = 250 + k * 46
+    out = min(800, peak)
+    t(24, y + 16, lab, 12, SUB)
+    r(X(10), y, X(10000) - X(10), 22, '#f1f1ef', rx=4)
+    r(X(10), y, X(out) - X(10), 22, TEAL2, rx=4)
+    if peak < 800:
+        r(X(peak), y, X(800) - X(peak), 22, 'none', CORAL, 2, 'stroke-dasharray="4 3"')
+        t(X(800) + 6, y + 16, '頭打ち（800 → 600ニト）', 12, CORAL)
+    else:
+        t(X(peak) + 8, y + 16, 'そのまま 800ニト', 12, TEAL)
+    l(X(peak), y - 4, X(peak), y + 26, CORAL, 2)
+    l(X(200), y - 2, X(200), y + 24, '#444', 1.5)
+for n in (10, 100, 1000, 10000):
+    l(X(n), 344, X(n), 350, MUTED); t(X(n), 364, f'{n:,}', 11, MUTED, 'middle')
+t(X(200), 380, '▲ SDRの白', 11, SUB, 'middle')
+
+# 2. PQ と HLG
+t(24, 422, '2. PQ（絶対値）と HLG（相対値）', 16, weight=600)
+t(24, 446, 'PQ：信号の値ごとにニトが決まる（最大1万ニト）', 12, SUB)
+t(24, 464, 'HLG：ディスプレイの上限に合わせて、全体が伸び縮みする', 12, SUB)
+x0, x1, y0, y1 = 90, 600, 740, 500
+XS = lambda s: x0 + s * (x1 - x0)
+Y = lambda n: y0 - math.log10(max(n, 1)) / 4 * (y0 - y1)
+for n in (1, 10, 100, 1000, 10000):
+    l(x0, Y(n), x1, Y(n), LINE); t(x0 - 8, Y(n) + 4, f'{n:,}', 11, MUTED, 'end')
+for s in (0, .25, .5, .75, 1):
+    t(XS(s), y0 + 18, f'{int(s*100)}%', 11, MUTED, 'middle')
+t((x0 + x1) / 2, y0 + 38, '信号の値', 12, SUB, 'middle')
+t(x0 - 8, y1 - 12, 'ニト（対数）', 11, SUB, 'end')
+def pq(N):
+    m1, m2, c1, c2, c3 = 0.1593017578125, 78.84375, 0.8359375, 18.8515625, 18.6875
+    p = N ** (1 / m2); return 10000 * (max(p - c1, 0) / (c2 - c3 * p)) ** (1 / m1)
+def hlg_inv(x):
+    a, b, c = 0.17883277, 0.28466892, 0.55991073
+    return x * x / 3 if x <= .5 else (math.exp((x - c) / a) + b) / 12
+def path(f): return 'M' + ' L'.join(f'{XS(i/200):.1f} {Y(f(i/200)):.1f}' for i in range(201))
+for pk in (1000, 400):
+    l(x0, Y(pk), x1, Y(pk), CORAL, 1.2, 'stroke-dasharray="5 4"')
+def hlg(pk): g = 1.2 + 0.42 * math.log10(pk / 1000); return lambda s: pk * hlg_inv(s) ** g
+o.append(f'<path d="{path(pq)}" fill="none" stroke="{PUR}" stroke-width="2.5"/>')
+o.append(f'<path d="{path(hlg(1000))}" fill="none" stroke="{TEAL}" stroke-width="2.5"/>')
+o.append(f'<path d="{path(hlg(400))}" fill="none" stroke="{TEAL2}" stroke-width="2.5"/>')
+lx = 618
+for i, (c, s, d) in enumerate([(PUR, 'PQ', 'どの表示でも同じ値'), (TEAL, 'HLG', '上限1000ニトの表示'),
+                               (TEAL2, 'HLG', '上限400ニトの表示'), (CORAL, '上限', '1000・400ニト')]):
+    y = 530 + i * 44
+    l(lx, y, lx + 22, y, c, 2.5, 'stroke-dasharray="5 4"' if c == CORAL else '')
+    t(lx + 30, y + 4, s, 13, INK, weight=600); t(lx + 30, y + 22, d, 11, SUB)
+t(lx, 716, 'PQ は上限を超えた分を', 11, SUB); t(lx, 732, '表示側が切るか圧縮する', 11, SUB)
+
+svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" font-family=\'{FONT}\'>'
+       '<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
+       f'<path d="M2 1L8 5L2 9" fill="none" stroke="{MUTED}" stroke-width="1.5"/></marker></defs>' + ''.join(o) + '</svg>\n')
+open(os.path.join(os.path.dirname(__file__), 'hdr-brightness.svg'), 'w').write(svg)

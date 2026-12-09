@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDR の明るさのしくみ — 光のグラデーション・タイムライン</title>
+<style>
+  :root { --ink:#1f1f1f; --sub:#555; --muted:#888; --line:#e3e3e3; --track:#f1f1ef; --bg:#fff; --pill:#d0d0d0; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#eee; --sub:#b5b5b5; --muted:#888; --line:#333; --track:#2a2a2a; --bg:#151515; --pill:#555; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; line-height:1.7; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 4px; }
+  h2 { font-size:16px; font-weight:600; margin:28px 0 6px; }
+  p, li { font-size:14px; color:var(--sub); }
+  a { color:#534AB7; }
+  .pills { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:13px; margin:6px 0 12px; }
+  .pill { padding:3px 10px; border-radius:999px; border:1px solid var(--pill); }
+  .pill.s { border-color:#7F77DD; } .pill.h { border-color:#1D9E75; }
+  .row { display:flex; align-items:center; gap:10px; font-size:14px; color:var(--sub); margin:6px 0; }
+  .row label { width:150px; flex:none; } .row input { flex:1; min-width:0; }
+  .row output { width:100px; text-align:right; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .lg { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--sub); margin-top:4px; }
+  .lg span { display:inline-flex; align-items:center; gap:6px; }
+  .sw { width:20px; height:0; border-top:3px solid; display:inline-block; }
+  svg text { font-family:inherit; }
+  @media (max-width:520px) { .row { gap:6px; font-size:13px; } .row label { width:112px; } .row output { width:74px; } }
+  table { border-collapse:collapse; font-size:13px; margin-top:8px; } td, th { border:1px solid var(--line); padding:4px 10px; text-align:left; }
+</style>
+</head>
+<body>
+<main>
+<h1>HDR の明るさのしくみ</h1>
+<p>このソフトの「HDR輝度」は、ニトではなく「SDR の白の何倍か」という倍率です。実際に何ニト出るかは、OS とディスプレイで決まります。スライダーを動かして確かめてください。</p>
+
+<h2>1. このソフトの光がディスプレイに届くまで</h2>
+<div class="pills"><span class="pill s">アプリ：倍率</span>→<span class="pill s">ブラウザ</span>→<span class="pill s">OS：倍率 × SDRの白</span>→<span class="pill s">余力で頭打ち</span>→<span class="pill h">信号（PQ・HLG）</span>→<span class="pill h">ディスプレイ</span></div>
+<div class="row"><label for="g">倍率（HDR輝度）</label><input id="g" type="range" min="0" max="1" step="0.001" value="0.301"><output id="go"></output></div>
+<div class="row"><label for="w">OS の SDR の白</label><input id="w" type="range" min="50" max="600" step="10" value="200"><output id="wo"></output></div>
+<div class="row"><label for="p">ディスプレイの上限</label><input id="p" type="range" min="0" max="1" step="0.001" value="0.5"><output id="po"></output></div>
+<svg id="meter" width="100%" viewBox="0 0 680 130" role="img" aria-label="要求した明るさ、ディスプレイの上限、実際に出る明るさを対数の物差しに並べた図"></svg>
+<p>出る明るさ ＝ 小さいほう（倍率 × OS の SDR の白、ディスプレイの上限）。灰色の線が SDR の白、赤い線がディスプレイの上限です。SDR の白を上げるほど余力（上限 ÷ SDR の白）が減り、同じ倍率でも早く頭打ちになります。色のついた光はそのぶん暗くなります（同じ倍率で、青の輝度は白の約7%）。</p>
+
+<h2>2. PQ（絶対値）と HLG（相対値）</h2>
+<p>上の「ディスプレイの上限」を動かすと、HLG は曲線全体が伸び縮みし、PQ は上限で切られます。</p>
+<svg id="chart" width="100%" viewBox="0 0 680 330" role="img" aria-label="信号の値とニトの関係。PQ は値ごとにニトが固定、HLG はディスプレイの上限に合わせて拡大縮小する"></svg>
+<div class="lg"><span><i class="sw" style="border-color:#7F77DD"></i>PQ（ディスプレイに出る分）</span><span><i class="sw" style="border-color:#7F77DD;border-top-style:dashed"></i>PQ が本来求める明るさ</span><span><i class="sw" style="border-color:#1D9E75"></i>HLG</span><span><i class="sw" style="border-color:#D85A30"></i>ディスプレイの上限</span></div>
+<table>
+<tr><th>名前</th><th>何か</th><th>値の意味</th></tr>
+<tr><td>HDR10</td><td>映像の規格（PQ ＋ BT.2020 ＋ 10ビット）</td><td>絶対値</td></tr>
+<tr><td>PQ（ST 2084）</td><td>明るさの符号化</td><td>絶対値（最大1万ニト）</td></tr>
+<tr><td>HLG</td><td>明るさの符号化（放送用）</td><td>相対値（ディスプレイの上限に合わせる）</td></tr>
+<tr><td>拡張 sRGB・scRGB・EDR</td><td>OS の中での値の表し方</td><td>相対値（1.0 が SDR の白）。このソフトはこれ</td></tr>
+</table>
+<p>HLG の曲線は BT.2100 の式（明るい表示ほどコントラストを強める補正を含む）で、灰色の明るさとして計算しています。PQ は上限を超えた分を単純に切って描いています。実際のディスプレイは、切らずに滑らかに圧縮することが多いです。数値は仕組みから計算した目安で、実測ではありません。</p>
+<p><a href="../">アプリに戻る</a> ・ <a href="https://github.com/RyuFurusawa/light-gradation-timeline">GitHub</a></p>
+</main>
+<script>
+const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
+const fmt = n => n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString();
+function el(t, a, p, txt) { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; p.appendChild(e); return e; }
+function pq(N) { const m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875; const p = Math.pow(N, 1 / m2); return 10000 * Math.pow(Math.max(p - c1, 0) / (c2 - c3 * p), 1 / m1); }
+function hlgInv(x) { const a = 0.17883277, b = 0.28466892, c = 0.55991073; return x <= 0.5 ? x * x / 3 : (Math.exp((x - c) / a) + b) / 12; }
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function draw() {
+  const g = Math.pow(100, +$('g').value), w = +$('w').value, pk = 100 * Math.pow(100, +$('p').value);
+  $('go').textContent = '×' + (g < 10 ? g.toFixed(1) : g.toFixed(0)); $('wo').textContent = w + ' ニト'; $('po').textContent = fmt(pk) + ' ニト';
+  const req = g * w, out = Math.min(req, pk), muted = css('--muted'), ink = css('--ink'), sub = css('--sub');
+  const m = $('meter'); m.innerHTML = '';
+  const L1 = Math.log10(20000), X = n => 60 + (Math.log10(Math.max(n, 10)) - 1) / (L1 - 1) * 580;
+  el('rect', { x: 60, y: 44, width: 580, height: 22, rx: 4, fill: css('--track') }, m);
+  el('rect', { x: 60, y: 44, width: X(out) - 60, height: 22, rx: 4, fill: '#1D9E75' }, m);
+  if (req > pk) {
+    el('rect', { x: X(pk), y: 44, width: X(req) - X(pk), height: 22, fill: 'none', stroke: '#D85A30', 'stroke-dasharray': '4 3' }, m);
+    el('text', { x: (X(pk) + X(req)) / 2, y: 36, 'text-anchor': 'middle', 'font-size': 12, fill: '#D85A30' }, m, '頭打ち');
+  }
+  [10, 100, 1000, 10000].forEach(n => { el('line', { x1: X(n), x2: X(n), y1: 68, y2: 74, stroke: muted }, m); el('text', { x: X(n), y: 88, 'text-anchor': 'middle', 'font-size': 12, fill: muted }, m, n.toLocaleString()); });
+  el('line', { x1: X(w), x2: X(w), y1: 40, y2: 70, stroke: sub, 'stroke-width': 1.5 }, m);
+  el('line', { x1: X(pk), x2: X(pk), y1: 30, y2: 70, stroke: '#D85A30', 'stroke-width': 2 }, m);
+  el('text', { x: 60, y: 114, 'font-size': 14, fill: ink }, m, '要求 ' + fmt(req) + ' ニト → 出る ' + fmt(out) + ' ニト（余力 ×' + (pk / w).toFixed(1) + '）');
+  const c = $('chart'); c.innerHTML = '';
+  const x0 = 70, x1 = 640, y0 = 290, y1 = 20, Y = n => y0 - (Math.log10(Math.max(n, 1)) / 4) * (y0 - y1), XS = s => x0 + s * (x1 - x0);
+  [1, 10, 100, 1000, 10000].forEach(n => { el('line', { x1: x0, x2: x1, y1: Y(n), y2: Y(n), stroke: css('--line') }, c); el('text', { x: x0 - 8, y: Y(n) + 4, 'text-anchor': 'end', 'font-size': 12, fill: muted }, c, n.toLocaleString()); });
+  [0, .25, .5, .75, 1].forEach(s => el('text', { x: XS(s), y: y0 + 18, 'text-anchor': 'middle', 'font-size': 12, fill: muted }, c, (s * 100) + '%'));
+  el('text', { x: (x0 + x1) / 2, y: y0 + 36, 'text-anchor': 'middle', 'font-size': 12, fill: sub }, c, '信号の値');
+  el('text', { x: x0, y: 12, 'font-size': 12, fill: sub }, c, 'ニト（対数）');
+  const gam = 1.2 + 0.42 * Math.log10(pk / 1000); let dI = '', dP = '', dH = '';
+  for (let i = 0; i <= 200; i++) {
+    const s = i / 200, v = pq(s), h = pk * Math.pow(hlgInv(s), gam), k = i ? 'L' : 'M';
+    dI += k + XS(s).toFixed(1) + ' ' + Y(v).toFixed(1); dP += k + XS(s).toFixed(1) + ' ' + Y(Math.min(v, pk)).toFixed(1); dH += k + XS(s).toFixed(1) + ' ' + Y(h).toFixed(1);
+  }
+  el('path', { d: dI, fill: 'none', stroke: '#7F77DD', 'stroke-width': 1.5, 'stroke-dasharray': '5 4', opacity: .7 }, c);
+  el('line', { x1: x0, x2: x1, y1: Y(pk), y2: Y(pk), stroke: '#D85A30', 'stroke-width': 1.5 }, c);
+  el('path', { d: dP, fill: 'none', stroke: '#7F77DD', 'stroke-width': 2.5 }, c);
+  el('path', { d: dH, fill: 'none', stroke: '#1D9E75', 'stroke-width': 2.5 }, c);
+}
+['g', 'w', 'p'].forEach(id => $(id).addEventListener('input', draw));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+draw();
+</script>
+</body>
+</html>

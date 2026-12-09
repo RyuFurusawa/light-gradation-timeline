@@ -511,7 +511,7 @@ window.addEventListener('error', function (ev) {
 const IS_PANE = new URLSearchParams(location.search).has('pane') && window.parent !== window;
 const IS_HOST = !IS_PANE;
 let hostPanes = [], hostStateWaiters = {}, hostReqId = 0;
-let gainSlider = null;
+let gainSlider = null, gainLabel = null;
 let reversed = false, revBtn = null;       // 回転（読み取り）方向の逆転。false＝時計回り
 let sharedUI = false, moreBtn = null, miniPause = null, sheetEl = null, panelEl = null;
 // キーストーンの出し分け。paneMulti＝2つ以上に分割中、paneActive＝親が選んだ枠（タッチ端末で使う）、
@@ -538,6 +538,11 @@ let points = [];
 let mode = 'oklabLin';       // step | hsb | rgbLight | rgbValue | oklch | oklabLin | cielch | cielabLin
 let loopDur = 12;
 let hdrGain = 1.6;          // HDR時の輝度倍率（SDR白=1.0を超える持ち上げ）
+// 倍率は 1〜100 倍（SDR白100ニトなら約1万ニトまで）。範囲が広いのでスライダーは対数目盛
+const GAIN_MAX = 100;
+function gainToPos(g) { return String(Math.log10(constrain(g, 1, GAIN_MAX)) / Math.log10(GAIN_MAX)); }
+function posToGain(v) { return Math.pow(GAIN_MAX, constrain(parseFloat(v) || 0, 0, 1)); }
+function gainText(g) { return '×' + (g < 10 ? g.toFixed(1) : g.toFixed(0)); }
 let t0 = 0, paused = false, pausedAt = 0;   // t0・pausedAt は clockMs() の時刻（全枠で共通の絶対時刻 ms）
 // 今のコマの時刻。描画中は全枠で同じ値（下の tick() が画面更新ごとに決める）、それ以外は今の時刻
 let frameClock = null;
@@ -2285,8 +2290,8 @@ function initPaneMessaging() {
       document.body.classList.toggle('paneMulti', paneMulti);
     }
     else if (d.type === 'gain' && +d.value > 0) {
-      hdrGain = constrain(+d.value, 1, 4);
-      if (gainSlider) { gainSlider.value = String(hdrGain); }
+      hdrGain = constrain(+d.value, 1, GAIN_MAX);
+      if (gainSlider) { gainSlider.value = gainToPos(hdrGain); gainLabel.textContent = gainText(hdrGain); }
     }
     else if (d.type === 'lumaCommit') { commitLuma(); }
     else if (d.type === 'pickColor' && remotePick && Array.isArray(d.rgb)) {
@@ -2374,7 +2379,7 @@ function applyStateFromHash() {
   for (let i = 0; i < MODE_LIST.length; i++) { if (MODE_LIST[i][1] === st.mode) { mode = st.mode; } }
   updateModeBtns();
   if (st.loopDur > 0) { setDur(+st.loopDur); }
-  if (st.hdrGain > 0) { hdrGain = +st.hdrGain; if (gainSlider) { gainSlider.value = String(hdrGain); } }
+  if (st.hdrGain > 0) { hdrGain = constrain(+st.hdrGain, 1, GAIN_MAX); if (gainSlider) { gainSlider.value = gainToPos(hdrGain); gainLabel.textContent = gainText(hdrGain); } }
   showXY = !!st.showXY; xyBtn.classList.toggle('active', showXY);
   showLumaCheck = !!st.showLumaCheck; checkBtn.classList.toggle('active', showLumaCheck);
   let ph = +st.phase || 0;
@@ -2469,8 +2474,9 @@ function buildGlobalUI() {
   globalPop = el('div', { id: 'globalPop' });
   hostGainRow = el('div', { cls: 'bar', parent: globalPop });
   el('span', { text: 'HDR輝度', parent: hostGainRow });
-  hostGainSlider = el('input', { parent: hostGainRow, attrs: { type: 'range', min: '1', max: '4', step: '0.1', value: String(hostGain) },
-    on: { input: function () { hostGain = parseFloat(hostGainSlider.value) || 1; hostBroadcast({ type: 'gain', value: hostGain }); } } });
+  hostGainSlider = el('input', { parent: hostGainRow, attrs: { type: 'range', min: '0', max: '1', step: '0.001', value: gainToPos(hostGain) },
+    on: { input: function () { hostGain = posToGain(hostGainSlider.value); hostGainLabel.textContent = gainText(hostGain); hostBroadcast({ type: 'gain', value: hostGain }); } } });
+  hostGainLabel = el('span', { text: gainText(hostGain), parent: hostGainRow, style: { minWidth: '3.2em', fontVariantNumeric: 'tabular-nums' } });
   hostGainRow.style.display = hostAllowedKind === 'HDR' ? 'flex' : 'none';
   let lr = el('div', { cls: 'bar', parent: globalPop });
   el('span', { text: '知覚明度統一', parent: lr });
@@ -2666,7 +2672,7 @@ function addPane(pane, side) {
     // 分割を始めるときは、複製元の方式を共通の方式にする
     if (state && hostPanes.length === 1) {
       setModeById(state.mode);
-      if (state.hdrGain > 0) { hostGain = +state.hdrGain; if (hostGainSlider) { hostGainSlider.value = String(hostGain); } }
+      if (state.hdrGain > 0) { hostGain = constrain(+state.hdrGain, 1, GAIN_MAX); if (hostGainSlider) { hostGainSlider.value = gainToPos(hostGain); hostGainLabel.textContent = gainText(hostGain); } }
     }
     splitPane(pane, side, state);
   }
@@ -2854,7 +2860,7 @@ function hostUpdateKinds() {
   setDispKind(low, low !== best ? '。一部の枠で ' + best + ' を使えなかったため、境界がそろうよう全部の枠を ' + low + ' にそろえています' : '');
 }
 let hostAllowedKind = 'HDR';
-let hostGain = 1.6, hostGainSlider = null, hostGainRow = null, hostLumaMode = 'none', hostLumaBtns = {}, hostRestoreBtn = null, hostCommitBtn = null, hostGCheck = false, hostGCheckBtn = null, globalPop = null, globalBtn = null;
+let hostGain = 1.6, hostGainSlider = null, hostGainLabel = null, hostGainRow = null, hostLumaMode = 'none', hostLumaBtns = {}, hostRestoreBtn = null, hostCommitBtn = null, hostGCheck = false, hostGCheckBtn = null, globalPop = null, globalBtn = null;
 
 function hostSyncPanes() {
   hostRebuildDividers();
@@ -3520,8 +3526,9 @@ function buildUI() {
   colorBar = el('div', { id: 'colorBar', cls: 'bar', parent: panelEl });
   gainWrap = el('span', { parent: colorBar, style: { display: 'none', alignItems: 'center', gap: '6px' } });
   el('span', { text: 'HDR輝度', parent: gainWrap });
-  gainSlider = el('input', { parent: gainWrap, attrs: { type: 'range', min: '1', max: '4', step: '0.1', value: String(hdrGain) },
-    style: { width: '110px' }, on: { input: function () { hdrGain = parseFloat(gainSlider.value); } } });
+  gainSlider = el('input', { parent: gainWrap, attrs: { type: 'range', min: '0', max: '1', step: '0.001', value: gainToPos(hdrGain) },
+    style: { width: '110px' }, on: { input: function () { hdrGain = posToGain(gainSlider.value); gainLabel.textContent = gainText(hdrGain); } } });
+  gainLabel = el('span', { text: gainText(hdrGain), parent: gainWrap, style: { minWidth: '3.2em', fontVariantNumeric: 'tabular-nums' } });
   let lumaWrap = el('div', { parent: colorBar, style: { display: 'flex', alignItems: 'center', gap: '8px' } });
   el('span', { text: '知覚明度統一', parent: lumaWrap });
   let segWrap = el('div', { cls: 'segGroup', parent: lumaWrap });

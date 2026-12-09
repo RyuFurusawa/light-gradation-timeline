@@ -1,6 +1,6 @@
 """docs/hdr-brightness.svg を作る（README 用の静止画）。python3 docs/make_hdr_svg.py"""
 import math, os
-W, H = 800, 800
+W, H = 800, 1730
 FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif'
 INK, SUB, MUTED, LINE = '#1f1f1f', '#555', '#888', '#e3e3e3'
 PUR, PUR_BG, TEAL, TEAL2, TEAL_BG, CORAL = '#534AB7', '#EEEDFE', '#0F6E56', '#5DCAA5', '#E1F5EE', '#D85A30'
@@ -84,7 +84,66 @@ for i, (c, s, d) in enumerate([(PUR, 'PQ', 'どの表示でも同じ値'), (TEAL
     t(lx + 30, y + 4, s, 13, INK, weight=600); t(lx + 30, y + 22, d, 11, SUB)
 t(lx, 716, 'PQ は上限を超えた分を', 11, SUB); t(lx, 732, '表示側が切るか圧縮する', 11, SUB)
 
+# 3. 16ビット浮動小数の段の並び
+Y3 = 830
+t(24, Y3, '3. 16ビット浮動小数は「均等な65536段」ではない', 16, weight=600)
+t(24, Y3 + 22, '値が2倍になる区間ごとに、同じ数の段（1024段）を割り当てる。暗いほど細かく、明るいほど粗い', 12, SUB)
+t(24, Y3 + 40, '下の図は見やすいように、1区間を8段に減らして描いている', 12, MUTED)
+XA = lambda v: 150 + v / 4 * 620
+def axis(y, label, sub, ticks, color):
+    t(24, y + 4, label, 13, INK, weight=600); t(24, y + 22, sub, 11, SUB)
+    l(XA(0), y + 10, XA(4), y + 10, MUTED)
+    for v in ticks: l(XA(v), y - 4, XA(v), y + 10, color, 1.2)
+axis(Y3 + 90, '整数', '均等に並ぶ', [k * 4 / 32 for k in range(33)], MUTED)
+fl = [0.0] + [2 ** e * (1 + k / 8) for e in range(-6, 2) for k in range(8)] + [4.0]
+axis(Y3 + 150, '浮動小数', '区間ごとに同じ段数', fl, PUR)
+for v, lab in [(0, '0'), (0.25, '0.25'), (0.5, '0.5'), (1, '1'), (2, '2'), (4, '4')]:
+    t(XA(v), Y3 + 182, lab, 11, MUTED, 'middle')
+for a, b in [(0.5, 1), (1, 2), (2, 4)]:
+    o.append(f'<path d="M{XA(a)+2:.1f} {Y3+192} L{XA(a)+2:.1f} {Y3+198} L{XA(b)-2:.1f} {Y3+198} L{XA(b)-2:.1f} {Y3+192}" fill="none" stroke="{PUR}" stroke-width="1"/>')
+    t((XA(a) + XA(b)) / 2, Y3 + 214, '8段（実際は1024段）', 11, PUR, 'middle')
+l(XA(1), Y3 + 60, XA(1), Y3 + 168, CORAL, 1.5, 'stroke-dasharray="4 3"'); t(XA(1) + 6, Y3 + 66, '1.0 ＝ SDRの白', 12, CORAL)
+rows = [('区間', '段の数', '1段の幅'), ('0.5 〜 1', '1024', '約 0.0005'), ('1 〜 2', '1024', '約 0.001'),
+        ('2 〜 4', '1024', '約 0.002'), ('64 〜 128', '1024', '約 0.06'), ('参考：8ビット 0 〜 1', '255', '約 0.004')]
+ty = Y3 + 244
+for i, (a, b, c) in enumerate(rows):
+    y = ty + i * 24
+    if i == 0: r(150, y - 16, 620, 24, '#f1f1ef', rx=4)
+    w8 = 600 if i == 0 else 400
+    t(160, y, a, 12, INK if i else SUB, weight=w8); t(420, y, b, 12, INK if i else SUB, 'end', w8); t(560, y, c, 12, INK if i else SUB, 'end', w8)
+t(150, ty + 6 * 24 + 4, '最大値は 65504。0 のすぐ上は約 0.00006 まで細かく刻める', 12, SUB)
+
+# 4. 倍率は係数、16ビットは入れ物
+Y4 = 1280
+t(24, Y4, '4. 倍率は「掛け算の係数」、16ビット浮動小数は「入れ物」', 16, weight=600)
+t(24, Y4 + 22, '倍率で 1.0 より上へ持ち上げ、その値を入れ物に書く。入れ物は 65504 まで書けるが、光るのはディスプレイの余力まで', 12, SUB)
+lo, hi = -2, math.log10(65504)
+bx, bt, bb = 150, Y4 + 60, Y4 + 400
+YL = lambda v: bb - (math.log10(v) - lo) / (hi - lo) * (bb - bt)
+r(bx, YL(1), 50, bb - YL(1), PUR_BG, PUR, 0)
+r(bx, YL(5), 50, YL(1) - YL(5), TEAL_BG, TEAL, 0)
+r(bx, bt, 50, YL(5) - bt, '#FAECE7', CORAL, 0, 'stroke-dasharray="4 3"')
+for v, lab, c in [(65504, '65504（入れ物の上限）', CORAL), (5, '×5（余力の例）', TEAL), (1, '1.0（SDRの白）', PUR), (0.01, '0.01', MUTED)]:
+    l(bx + 50, YL(v), bx + 60, YL(v), c, 1.5); t(bx + 66, YL(v) + 4, lab, 12, c)
+t(bx - 10, (bt + YL(5)) / 2 - 4, '書けるが', 12, SUB, 'end'); t(bx - 10, (bt + YL(5)) / 2 + 12, '光らない', 12, SUB, 'end')
+t(bx - 10, (YL(5) + YL(1)) / 2 + 4, 'HDRで光る', 12, TEAL, 'end')
+t(bx - 10, (YL(1) + bb) / 2 + 4, 'SDRの範囲', 12, PUR, 'end')
+t(bx + 25, bb + 20, '縦は対数', 11, MUTED, 'middle')
+steps = [('色点の色', 'RGB 0〜255', 1), ('線形の光にする', '0〜1（SDRの範囲）', 1), ('× 倍率（係数）', '例 ×4 → 0〜4', 1),
+         ('sRGBのガンマで符号化', '0〜4 → 0〜1.83', 1), ('16ビット浮動小数に書く', '入れ物は 65504 まで', 1), ('OS・ディスプレイ', '余力まで光り、超えた分は頭打ち', 0)]
+sx, sw_, sh = 440, 336, 46
+for i, (a, b, soft) in enumerate(steps):
+    y = Y4 + 52 + i * 60
+    r(sx, y, sw_, sh, PUR_BG if soft else TEAL_BG, PUR if soft else TEAL)
+    t(sx + 14, y + 20, a, 13, PUR if soft else TEAL, weight=600); t(sx + 14, y + 37, b, 12, SUB)
+    if i: l(sx + sw_ / 2, y - 13, sx + sw_ / 2, y - 3, MUTED, 1.2, 'marker-end="url(#ar)"')
+
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" font-family=\'{FONT}\'>'
        '<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
        f'<path d="M2 1L8 5L2 9" fill="none" stroke="{MUTED}" stroke-width="1.5"/></marker></defs>' + ''.join(o) + '</svg>\n')
 open(os.path.join(os.path.dirname(__file__), 'hdr-brightness.svg'), 'w').write(svg)
+
+# 対話版ページ用に、3節と4節だけを切り出した図も作る
+for name, vy, vh in [('hdr-float16.svg', 800, 460), ('hdr-gain.svg', 1250, 470)]:
+    part = svg.replace(f'viewBox="0 0 {W} {H}" width="{W}"', f'viewBox="0 {vy} {W} {vh}" width="{W}"', 1)
+    open(os.path.join(os.path.dirname(__file__), name), 'w').write(part)

@@ -52,6 +52,16 @@
 <tr><td>拡張 sRGB・scRGB・EDR</td><td>OS の中での値の表し方</td><td>相対値（1.0 が SDR の白）。このソフトはこれ</td></tr>
 </table>
 <p>HLG の曲線は BT.2100 の式（明るい表示ほどコントラストを強める補正を含む）で、灰色の明るさとして計算しています。PQ は上限を超えた分を単純に切って描いています。実際のディスプレイは、切らずに滑らかに圧縮することが多いです。数値は仕組みから計算した目安で、実測ではありません。</p>
+<h2>3. 16ビット浮動小数は「均等な65536段」ではない</h2>
+<p>値が2倍になる区間ごとに、同じ数の段（1024段）を割り当てます。暗いところは細かく、明るいところは粗くなります。人の目が暗いところの差に敏感なのと、相性のよい並び方です。</p>
+<img src="hdr-float16.svg" alt="整数は均等に、浮動小数は区間ごとに同じ段数で並ぶことを示す図" style="width:100%;height:auto;border-radius:8px">
+<div class="row"><label for="v">値（線形の光）</label><input id="v" type="range" min="-3" max="4.81627" step="0.001" value="0"><output id="vo"></output></div>
+<p id="vs" style="font-variant-numeric:tabular-nums"></p>
+
+<h2>4. 倍率は「掛け算の係数」、16ビット浮動小数は「入れ物」</h2>
+<p>このソフトは、線形の光に倍率（HDR輝度）を掛けて 1.0 より上へ持ち上げ、その値を16ビット浮動小数の入れ物に書きます。入れ物には 65504 まで書けますが、実際に光るのはディスプレイの余力までで、それより上は頭打ちになります。</p>
+<img src="hdr-gain.svg" alt="倍率で持ち上げた値を16ビット浮動小数に書き、ディスプレイの余力まで光る流れの図" style="width:100%;height:auto;border-radius:8px">
+
 <p><a href="../">アプリに戻る</a> ・ <a href="https://github.com/RyuFurusawa/light-gradation-timeline">GitHub</a></p>
 </main>
 <script>
@@ -94,6 +104,14 @@ function draw() {
   el('path', { d: dH, fill: 'none', stroke: '#1D9E75', 'stroke-width': 2.5 }, c);
 }
 ['g', 'w', 'p'].forEach(id => $(id).addEventListener('input', draw));
+function f16() {
+  const v = +$('v').value >= 4.815 ? 65504 : Math.pow(10, +$('v').value), e = Math.max(Math.floor(Math.log2(v)), -14), step = Math.pow(2, e - 10);
+  const lo = Math.pow(2, e), hi = lo * 2;
+  $('vo').textContent = v < 10 ? v.toPrecision(3) : Math.round(v).toLocaleString();
+  const n = (x, d) => x.toLocaleString('ja-JP', { maximumSignificantDigits: d, maximumFractionDigits: 12 });
+  $('vs').textContent = 'この値は ' + n(lo, 5) + ' 〜 ' + n(hi, 5) + ' の区間。1段の幅は約 ' + n(step, 2) + '（SDR の白 1.0 の ' + n(step * 100, 2) + '%）';
+}
+$('v').addEventListener('input', f16); f16();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 draw();
 </script>
